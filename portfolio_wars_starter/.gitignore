@@ -1,0 +1,4 @@
+portfolio_wars.db
+__pycache__/
+*.pyc
+.streamlit/
