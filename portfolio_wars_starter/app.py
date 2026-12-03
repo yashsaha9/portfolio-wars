@@ -619,6 +619,7 @@ if used_settings:
 
 st.subheader("📦 Download your competition results")
 
+# Download daily portfolio values
 csv = curves.to_csv().encode("utf-8")
 
 st.download_button(
@@ -628,9 +629,36 @@ st.download_button(
     "text/csv",
 )
 
+# Download individual trades
+saved_trades = st.session_state.trades or {}
+
+trade_frames = []
+
+for strategy_name, trade_log in saved_trades.items():
+    if trade_log is not None and not trade_log.empty:
+        frame = trade_log.copy()
+
+        if "Strategy" not in frame.columns:
+            frame["Strategy"] = strategy_name
+
+        trade_frames.append(frame)
+
+if trade_frames:
+    all_trades = pd.concat(trade_frames, ignore_index=True)
+
+    trade_csv = all_trades.to_csv(index=False).encode("utf-8")
+
+    st.download_button(
+        "Download trade history (CSV)",
+        trade_csv,
+        "portfolio_wars_trades.csv",
+        "text/csv",
+    )
+else:
+    st.info("No trades available yet.")
+
 st.caption(
     "Prototype note: fundamentals are stored financial records "
     "from Yahoo Finance. Original publication dates are unavailable, "
-    "so historical backtests are not fully point-in-time accurate. "
-    "P/E and P/B data are not yet available."
+    "so historical backtests are not fully point-in-time accurate."
 )

@@ -86,11 +86,14 @@ def choose_weights(
     if not tickers:
         return pd.Series(dtype=float)
 
-    returns = prices_to_date.pct_change().dropna()
+    returns = (
+    prices_to_date
+        .pct_change(fill_method=None)
+        .dropna(how="all")
+    )
 
     if len(returns) < 30:
-        selected = tickers[:min(max_positions, len(tickers))]
-        return pd.Series(1 / len(selected), index=selected)
+        return pd.Series(dtype=float)
 
     # Calculate common investment signals.
     momentum_days = int(config["momentum_lookback_days"])
@@ -119,11 +122,6 @@ def choose_weights(
             for t in tickers
         }, dtype=float)
 
-        score = (
-            0.60 * _rank(pe, ascending=True)
-            + 0.40 * _rank(pb, ascending=True)
-        )
-
         eligible = (
             pe.notna()
             & pb.notna()
@@ -135,7 +133,10 @@ def choose_weights(
             & (pb <= config["value_max_pb"])
         )
 
-        score = score[eligible]
+        score = (
+            0.60 * _rank(pe[eligible], ascending=True)
+            + 0.40 * _rank(pb[eligible], ascending=True)
+        )
 
         return _normalise_weights(score, max_positions)
 
@@ -143,10 +144,13 @@ def choose_weights(
     if name == "Momentum":
         score = _rank(momentum)
 
-        eligible = momentum >= config["momentum_min_return"]
+        eligible = (
+            momentum.notna()
+            & np.isfinite(momentum)
+            & (momentum >= config["momentum_min_return"])
+        )
 
-        if eligible.any():
-            score = score[eligible]
+        score = score[eligible]
 
         return _normalise_weights(score, max_positions)
 
@@ -168,19 +172,38 @@ def choose_weights(
         )
 
         eligible = (
-            (revenue.isna() | (revenue >= config["growth_min_revenue"]))
-            & (earnings.isna() | (earnings >= config["growth_min_earnings"]))
+            revenue.notna()
+            & earnings.notna()
+            & np.isfinite(revenue)
+            & np.isfinite(earnings)
+            & (revenue >= config["growth_min_revenue"])
+            & (earnings >= config["growth_min_earnings"])
         )
 
-        if eligible.any():
-            score = score[eligible]
+        score = score[eligible]
 
         return _normalise_weights(score, max_positions)
 
     # RISK PARITY: Prefer stocks with lower historical volatility.
     if name == "Risk Parity":
-        score = _rank(volatility, ascending=True)
-        return _normalise_weights(score, max_positions)
+        valid_volatility = volatility.replace(
+            [np.inf, -np.inf], np.nan
+        ).dropna()
+
+        valid_volatility = valid_volatility[
+            valid_volatility > 0
+        ]
+
+        if valid_volatility.empty:
+            return pd.Series(dtype=float)
+
+        selected = valid_volatility.nsmallest(max_positions)
+
+        inverse_volatility = 1 / selected
+
+        weights = inverse_volatility / inverse_volatility.sum()
+
+        return weights
 
     # AI-ASSISTED: Combine configurable investment signals.
     growth = pd.Series({
@@ -192,6 +215,8 @@ def choose_weights(
         t: fundamentals.get(t, {}).get("trailingPE", np.nan)
         for t in tickers
     }, dtype=float)
+
+    pe = pe.where((pe > 0) & np.isfinite(pe))
 
     factor_weights = {
         "momentum": config["ai_momentum_weight"],
